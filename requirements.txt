@@ -1,0 +1,6 @@
+streamlit
+pandas
+google-genai
+streamlit-js-eval
+folium
+streamlit-folium
