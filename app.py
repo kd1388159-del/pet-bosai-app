@@ -1,6 +1,7 @@
 import base64
 import datetime
 import json
+
 import math
 import os
 import sqlite3
@@ -1335,7 +1336,7 @@ with tab_guide:
 ・見出し（##、###）と箇条書き（*）のみを使った純粋なMarkdownテキストだけを出力してください。
 """
                         client = genai.Client(api_key=gemini_api_key)
-                        res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+                        res = client.models.generate_content(model="gemini-3.5-flash", contents=prompt)
                         pet_data["custom_guide"] = res.text
                         save_app_data(app_data)
                         st.success("専用カルテを保存しました！")
