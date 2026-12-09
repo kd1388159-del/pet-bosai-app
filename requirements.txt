@@ -4,4 +4,4 @@ google-genai
 streamlit-js-eval
 folium
 streamlit-folium
-libsql-experimental
+libsql-client
