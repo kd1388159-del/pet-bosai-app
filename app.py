@@ -4,9 +4,11 @@ import json
 import math
 import os
 import sqlite3
+import libsql_experimental as libsql
 import time
 import urllib.parse
 import re
+import hashlib
 
 import folium
 import pandas as pd
@@ -91,27 +93,18 @@ def geocode_address(address_str):
 
 
 def get_db_connection():
-    """WALモード・タイムアウト付きのSQLite接続を返す"""
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.execute("PRAGMA journal_mode=WAL;")
-    return conn
+    """Turso（クラウドDB）へ接続する。Secrets未設定時はローカルSQLiteを使用"""
+    url = st.secrets.get("TURSO_DATABASE_URL")
+    token = st.secrets.get("TURSO_AUTH_TOKEN")
+    if url and token:
+        conn = libsql.connect("local_replica.db", sync_url=url, auth_token=token)
+        conn.sync()
+        return conn
+    return sqlite3.connect(DB_PATH, check_same_thread=False)
 
 
 @st.cache_resource
 def ensure_database_ready():
-    """
-    init_db.py で作成された shelters.db のスキーマを確認・補完する。
-    DB未作成でCSVが存在する場合は init_db.py の build_database() を自動実行する。
-    """
-    if not os.path.exists(DB_PATH):
-        if os.path.exists("mergeFromCity_1.csv") or os.path.exists("mergeFromCity_2.csv"):
-            try:
-                import init_db
-                init_db.build_database(fresh=False)
-                return True
-            except Exception as e:
-                print(f"⚠️ 自動DB構築エラー: {e}")
-
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -131,21 +124,34 @@ def ensure_database_ready():
             checked_at TEXT
         )
     """)
-    cur.execute("PRAGMA table_info(shelters)")
-    existing_cols = {row[1] for row in cur.fetchall()}
-    for col_name, col_def in [
-        ("shelter_type", "TEXT"),
-        ("disasters", "TEXT"),
-        ("checked_at", "TEXT"),
-    ]:
-        if col_name not in existing_cols:
-            cur.execute(f"ALTER TABLE shelters ADD COLUMN {col_name} {col_def}")
-
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            app_data_json TEXT NOT NULL,
+            created_at TEXT
+        )
+    """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_lat_lon ON shelters (lat, lon)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_municipality ON shelters (municipality)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pet_ok ON shelters (pet_ok)")
     conn.commit()
+    if hasattr(conn, "sync"):
+        conn.sync()
+
+    # shelters テーブルが空で、CSVファイルがある場合は初回データを投入
+    cur.execute("SELECT COUNT(*) FROM shelters")
+    count = cur.fetchone()[0]
     conn.close()
+
+    if count == 0 and (os.path.exists("mergeFromCity_1.csv") or os.path.exists("mergeFromCity_2.csv")):
+        try:
+            import init_db
+            init_db.build_database(fresh=False)
+        except Exception as e:
+            print(f"⚠️ 自動DB構築エラー: {e}")
+
     return True
 
 
@@ -226,6 +232,8 @@ def update_shelter_pet_info(shelter_id, pet_ok, indoor_companion, note):
         (pet_ok, indoor_companion, note, datetime.datetime.now().isoformat(), int(shelter_id)),
     )
     conn.commit()
+    if hasattr(conn, "sync"):
+        conn.sync()
     conn.close()
 
 
@@ -373,26 +381,78 @@ def get_default_app_data():
     }
 
 
-def load_app_data():
+def hash_password(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+def register_user(username: str, password: str) -> tuple[bool, str]:
+    """新規ユーザー登録（初期データとしてデフォルト構成をDBに保存）"""
+    if not username.strip() or not password:
+        return False, "ユーザー名とパスワードを入力してください。"
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        default_json = json.dumps(get_default_app_data(), ensure_ascii=False)
+        cur.execute(
+            "INSERT INTO users (username, password_hash, app_data_json, created_at) VALUES (?, ?, ?, ?)",
+            (username.strip(), hash_password(password), default_json, datetime.datetime.now().isoformat()),
+        )
+        conn.commit()
+        if hasattr(conn, "sync"):
+            conn.sync()
+        return True, "登録が完了しました！ログインしてください。"
+    except Exception as e:
+        if "UNIQUE" in str(e).upper() or "IntegrityError" in str(type(e)):
+            return False, "そのユーザー名はすでに使われています。"
+        return False, f"登録エラー: {e}"
+    finally:
+        conn.close()
+
+def authenticate_user(username: str, password: str):
+    """ログイン認証。成功時は user_id を返す"""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT user_id FROM users WHERE username = ? AND password_hash = ?",
+        (username.strip(), hash_password(password)),
+    )
+    row = cur.fetchone()
+    conn.close()
+    return row[0] if row else None
+
+def load_app_data(user_id: int):
+    """指定ユーザーのデータをSQLiteから読み込む"""
     data = get_default_app_data()
-    if os.path.exists(DATA_FILE):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT app_data_json FROM users WHERE user_id = ?", (user_id,))
+    row = cur.fetchone()
+    conn.close()
+
+    if row and row[0]:
         try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
+            loaded = json.loads(row[0])
             for key in ("pet_data", "user_stats", "stock_data", "saved_locations"):
                 if key in loaded and isinstance(loaded[key], dict):
                     data[key].update(loaded[key])
         except Exception as e:
-            st.error(f"保存データの読み込みに失敗しました: {e}")
+            st.error(f"データ読み込みエラー: {e}")
     return data
 
-
 def save_app_data(data):
-    try:
-        with open(DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
-    except Exception as e:
-        st.error(f"データ保存エラー: {e}")
+    """ログイン中ユーザーのデータをSQLiteに保存する"""
+    user_id = st.session_state.get("user_id")
+    if not user_id:
+        return
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE users SET app_data_json = ? WHERE user_id = ?",
+        (json.dumps(data, ensure_ascii=False), user_id),
+    )
+    conn.commit()
+    if hasattr(conn, "sync"):
+        conn.sync()
+    conn.close()
 
 
 def render_pet_image(image_source, width=200):
@@ -610,6 +670,45 @@ def get_or_generate_daily_quiz(pet_data, user_stats, app_data, api_key):
 # ---------------------------------------------------------
 ensure_database_ready()
 
+if "user_id" not in st.session_state:
+    st.title("🐾 ペット防災Web - ログイン")
+    st.caption("端末をまたいでペット手帳や備蓄リスト・ポイントを同期するにはログインしてください。")
+
+    tab_login, tab_signup = st.tabs(["🔑 ログイン", "📝 新規ユーザー登録"])
+
+    with tab_login:
+        with st.form("login_form"):
+            l_user = st.text_input("ユーザー名")
+            l_pass = st.text_input("パスワード", type="password")
+            if st.form_submit_button("ログイン", type="primary", use_container_width=True):
+                uid = authenticate_user(l_user, l_pass)
+                if uid:
+                    st.session_state["user_id"] = uid
+                    st.session_state["username"] = l_user.strip()
+                    st.rerun()
+                else:
+                    st.error("ユーザー名またはパスワードが正しくありません。")
+
+    with tab_signup:
+        with st.form("signup_form"):
+            s_user = st.text_input("希望するユーザー名")
+            s_pass = st.text_input("パスワード", type="password")
+            s_pass2 = st.text_input("パスワード（確認）", type="password")
+            if st.form_submit_button("新規登録する", type="primary", use_container_width=True):
+                if s_pass != s_pass2:
+                    st.error("パスワードが一致しません。")
+                else:
+                    ok, msg = register_user(s_user, s_pass)
+                    if ok:
+                        st.success(msg)
+                    else:
+                        st.error(msg)
+
+    st.stop()  # ログイン完了までメイン画面を描画しない
+
+if "app_data" not in st.session_state:
+    st.session_state.app_data = load_app_data(st.session_state["user_id"])
+
 if "app_data" not in st.session_state:
     st.session_state.app_data = load_app_data()
 
@@ -638,7 +737,15 @@ total_db, known_db = get_db_stats()
 # ---------------------------------------------------------
 # メイン画面：ヘッダー＆5機能統合タブ（サイドバーなし）
 # ---------------------------------------------------------
-st.title("🐾 ペット防災Web")
+head_col1, head_col2 = st.columns([4, 1])
+with head_col1:
+    st.title("🐾 ペット防災Web")
+with head_col2:
+    st.caption(f"👤 {st.session_state.get('username')} さん")
+    if st.button("ログアウト", use_container_width=True):
+        for k in ["user_id", "username", "app_data", "lat", "lon", "loc_label", "edit_pet_mode"]:
+            st.session_state.pop(k, None)
+        st.rerun()
 
 tab_map, tab_notebook, tab_stock, tab_guide, tab_walk = st.tabs(
     [
