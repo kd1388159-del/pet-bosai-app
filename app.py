@@ -91,13 +91,55 @@ def geocode_address(address_str):
         st.warning(f"住所検索通信エラー: {e}")
     return None
 
+class TursoCursorWrapper:
+    def __init__(self, client):
+        self.client = client
+        self._rows = []
+        self.lastrowid = None
+
+    def execute(self, sql, params=()):
+        res = self.client.execute(sql, list(params))
+        self._rows = [tuple(row) for row in res.rows]
+        self.lastrowid = getattr(res, "last_insert_rowid", None)
+        return self
+
+    def executemany(self, sql, seq_of_params):
+        for params in seq_of_params:
+            self.client.execute(sql, list(params))
+        return self
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return self._rows
+
+
+class TursoConnWrapper:
+    def __init__(self, client):
+        self.client = client
+
+    def cursor(self):
+        return TursoCursorWrapper(self.client)
+
+    def execute(self, sql, params=()):
+        return self.cursor().execute(sql, params)
+
+    def commit(self):
+        pass  # Turso HTTPクライアントはexecute時に即時保存されるため不要
+
+    def close(self):
+        self.client.close()
+
+
 def get_db_connection():
     """Turso（クラウドDB）へHTTP接続する。Secrets未設定時はローカルSQLiteを使用"""
     url = st.secrets.get("TURSO_DATABASE_URL")
     token = st.secrets.get("TURSO_AUTH_TOKEN")
     if url and token:
         http_url = url.replace("libsql://", "https://")
-        return libsql_client.create_client_sync(url=http_url, auth_token=token)
+        client = libsql_client.create_client_sync(url=http_url, auth_token=token)
+        return TursoConnWrapper(client)  # ← ここでラッパーに包んで返すのがポイント
     return sqlite3.connect(DB_PATH, check_same_thread=False)
 
 @st.cache_resource
