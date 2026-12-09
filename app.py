@@ -96,11 +96,17 @@ class TursoCursorWrapper:
         self.client = client
         self._rows = []
         self.lastrowid = None
+        self.description = None
 
     def execute(self, sql, params=()):
         res = self.client.execute(sql, list(params))
         self._rows = [tuple(row) for row in res.rows]
         self.lastrowid = getattr(res, "last_insert_rowid", None)
+        cols = getattr(res, "columns", None)
+        if cols:
+            self.description = [(col, None, None, None, None, None, None) for col in cols]
+        else:
+            self.description = None
         return self
 
     def executemany(self, sql, seq_of_params):
