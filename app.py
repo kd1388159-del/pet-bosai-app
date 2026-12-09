@@ -117,8 +117,20 @@ class TursoCursorWrapper:
     def fetchone(self):
         return self._rows[0] if self._rows else None
 
+    def fetchmany(self, size=None):
+        if size is None:
+            return self.fetchall()
+        res = self._rows[:size]
+        self._rows = self._rows[size:]
+        return res
+
     def fetchall(self):
-        return self._rows
+        res = self._rows
+        self._rows = []
+        return res
+
+    def close(self):
+        pass
 
 
 class TursoConnWrapper:
