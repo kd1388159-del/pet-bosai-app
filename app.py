@@ -4,7 +4,7 @@ import json
 import math
 import os
 import sqlite3
-import libsql_experimental as libsql
+import libsql_client
 import time
 import urllib.parse
 import re
@@ -91,17 +91,14 @@ def geocode_address(address_str):
         st.warning(f"住所検索通信エラー: {e}")
     return None
 
-
 def get_db_connection():
-    """Turso（クラウドDB）へ接続する。Secrets未設定時はローカルSQLiteを使用"""
+    """Turso（クラウドDB）へHTTP接続する。Secrets未設定時はローカルSQLiteを使用"""
     url = st.secrets.get("TURSO_DATABASE_URL")
     token = st.secrets.get("TURSO_AUTH_TOKEN")
     if url and token:
-        conn = libsql.connect("local_replica.db", sync_url=url, auth_token=token)
-        conn.sync()
-        return conn
+        http_url = url.replace("libsql://", "https://")
+        return libsql_client.create_client_sync(url=http_url, auth_token=token)
     return sqlite3.connect(DB_PATH, check_same_thread=False)
-
 
 @st.cache_resource
 def ensure_database_ready():
