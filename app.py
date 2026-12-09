@@ -1243,7 +1243,7 @@ with tab_stock:
 3. 数量や具体的な数値がある場合は、項目名の中に含めてください。
 """
                         client = genai.Client(api_key=gemini_api_key)
-                        res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+                        res = client.models.generate_content(model="gemini-3.5-flash", contents=prompt)
                         stock_data["md_text"] = res.text
                         stock_data["checked_items"] = []
                         save_app_data(app_data)
