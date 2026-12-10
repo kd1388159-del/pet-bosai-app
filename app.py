@@ -145,7 +145,7 @@ class TursoConnWrapper:
         return self.cursor().execute(sql, params)
 
     def commit(self):
-        pass  # Turso HTTPクライアントはexecute時に即時保存されるため不要
+        pass
 
     def close(self):
         self.client.close()
@@ -407,11 +407,11 @@ def get_default_app_data():
             "quiz_streak": 0,
             "login_streak": 0,
             "last_login_date": "",
-            "last_login_bonus_date": "",  # 連続ログインボーナス付与日
+            "last_login_bonus_date": "",  
             "last_quiz_date": "",
             "last_checkin_date": "",
             "title": "見習い防災飼い主",
-            "selected_title": "",         # ユーザーがプロフィールにセットした称号
+            "selected_title": "",         
             "unlocked_titles": [],
             "visited_shelters": [],
             "daily_quiz": {},
@@ -702,7 +702,7 @@ def get_or_generate_daily_quiz(pet_data, user_stats, app_data, api_key):
   "explanation": "解説文（100文字以内）"
 }}
 """
-        res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        res = client.models.generate_content(model="gemini-3.5-flash", contents=prompt)
         raw_text = res.text.strip().removeprefix("```json").removesuffix("```").strip()
         quiz_obj = json.loads(raw_text)
 
@@ -858,7 +858,7 @@ with tab_map:
                     st.error("該当する場所が見つかりませんでした。")
 
         with loc_col2:
-            st.markdown("#### 🏠 事前登録拠点（クイック切替）")
+            st.markdown("#### 🏠 事前登録拠点")
             q_cols = st.columns(2)
             for idx_loc, (loc_key, icon_emoji) in enumerate([("loc1", "🏠"), ("loc2", "🏢")]):
                 loc = saved_locations[loc_key]
@@ -887,7 +887,7 @@ with tab_map:
                             st.rerun()
 
         st.divider()
-        st.markdown("#### ⚙️ 事前登録拠点（自宅・職場など）の住所変更")
+        st.markdown("#### ⚙️ 事前登録拠点の住所変更")
         e_col1, e_col2, e_col3, e_col4 = st.columns([1, 1, 1.8, 1.2])
         with e_col1:
             edit_loc_key = st.selectbox(
@@ -943,7 +943,7 @@ with tab_map:
 
     if st.session_state.offline_mode_shelters is not None:
         results = st.session_state.offline_mode_shelters.copy()
-        st.info("📦 事前保存済みのオフライン避難所データを表示しています。")
+        st.info("📦 事前保存済みの避難所データを表示しています。")
     else:
         results = search_nearby_shelters_db(
             st.session_state.lat,
@@ -965,7 +965,7 @@ with tab_map:
             with col_info:
                 st.write(
                     f"現在表示範囲に **受入情報未登録の避難所が {len(unknown_df)} 件** あります。"
-                    "Web検索から自動判定しますか？（最大15件ずつ処理）"
+                    "自動判定しますか？（最大15件ずつ処理）"
                 )
             with col_btn:
                 run_auto = st.button("🤖 未登録を自動判定する", type="primary", use_container_width=True)
@@ -1208,7 +1208,7 @@ with tab_notebook:
 # タブ3：AIおまかせ備蓄リスト
 # =========================================================
 with tab_stock:
-    st.subheader("🎒 AIおまかせ備蓄リスト")
+    st.subheader("🎒 おまかせ備蓄リスト")
 
     if not pet_data.get("is_registered"):
         st.warning("先に「📑 ペット手帳」からペットの情報を登録してください。")
@@ -1217,7 +1217,7 @@ with tab_stock:
         with col_st1:
             st.markdown(f"**{pet_data['name']}ちゃん**（{pet_data['type']}・{pet_data['breed']}・体重{pet_data['weight']}kg）用の7日間備蓄リスト")
         with col_st2:
-            regen_stock = st.button("🔄 AIで作成 / 再生成", type="primary", use_container_width=True)
+            regen_stock = st.button("🔄 作成 / 再生成", type="primary", use_container_width=True)
 
         if regen_stock or not stock_data.get("md_text"):
             if not gemini_api_key:
