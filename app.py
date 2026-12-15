@@ -45,6 +45,65 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+def apply_responsive_css():
+    st.markdown(
+        """
+        <style>
+        /* =========================================
+           スマホ縦画面（画面幅 768px以下）専用レイアウト
+           ========================================= */
+        @media (max-width: 768px) {
+            /* 1. 画面全体の余白を詰めて表示領域を広くする */
+            .block-container {
+                padding-top: 1.2rem !important;
+                padding-bottom: 2rem !important;
+                padding-left: 0.8rem !important;
+                padding-right: 0.8rem !important;
+            }
+
+            /* 2. タイトルの文字サイズをスマホ向けに調整 */
+            h1 {
+                font-size: 1.5rem !important;
+            }
+            h2, h3 {
+                font-size: 1.15rem !important;
+            }
+
+            /* 3. タブをスマホの横幅に収まりやすくする */
+            .stTabs [data-baseweb="tab-list"] {
+                gap: 4px !important;
+            }
+            .stTabs [data-baseweb="tab"] {
+                padding: 6px 8px !important;
+                font-size: 0.78rem !important;
+            }
+
+            /* 4. 地図の高さを抑えて下のリストへスクロールしやすくする */
+            iframe[title="streamlit_folium.st_folium"] {
+                height: 320px !important;
+            }
+
+            /* 5. ポイ活の4指標（st.metric）を縦4段ではなく「2×2」に並べる */
+            div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[data-testid="stMetric"]) {
+                display: grid !important;
+                grid-template-columns: repeat(2, 1fr) !important;
+                gap: 0.5rem !important;
+            }
+
+            /* 6. スマホで指で押しやすいボタンサイズにする */
+            .stButton > button {
+                min-height: 2.6rem !important;
+                font-size: 0.9rem !important;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+# st.set_page_config(...) のすぐ下で呼び出す
+apply_responsive_css()
+
 def clean_note_text(note):
     """過去に保存された【自動判定:...】やページタイトル抜粋をきれいな表示に整形する"""
     if not note:
