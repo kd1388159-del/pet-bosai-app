@@ -1730,14 +1730,14 @@ with tab_walk:
                     tooltip="ここにメモピンを保存します",
                     icon=folium.Icon(color="red", icon="pushpin"),
                 ).add_to(wm)
-
-            # ピンモードONのときだけ last_clicked を受け取る（通常モード時は誤爆防止＆動作が軽くなる）
+            map_key = "walk_mini_map_pin" if st.session_state["pin_mode"] else "walk_mini_map_view"
+            
             map_data = st_folium(
                 wm,
                 width="100%",
                 height=360,
                 returned_objects=["last_clicked"] if st.session_state["pin_mode"] else [],
-                key="walk_mini_map",
+                key=map_key,
             )
             st.caption("凡例: 🔵 自宅/現在地 ｜ 🟢 屋内同伴可 ｜ 🟠 ペット可 ｜ ⚪ 未確認 ｜ 🟣 自分のメモピン")
 
