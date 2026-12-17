@@ -1632,9 +1632,30 @@ with tab_walk:
         shelter_rows.sort(key=lambda x: x[0])
         top_shelters = shelter_rows[:15]
 
-        # ② お散歩用ミニマップ（クリックでピンを立ててメモを保存できる）
-        with st.expander("🗺️ 周辺の避難所お散歩マップ（地図クリックでメモピン追加）", expanded=True):
-            st.caption("地図の好きな場所をクリックすると、下に「メモピンを追加」するフォームが開きます（暗い道・段差・水場などの記録に便利です）。")
+        # ② お散歩用ミニマップ（ピン追加モードのON/OFF切り替え対応）
+        with st.expander("🗺️ 周辺の避難所お散歩マップ", expanded=True):
+            # ピン追加モードの状態を管理
+            if "pin_mode" not in st.session_state:
+                st.session_state["pin_mode"] = False
+
+            pm_col1, pm_col2 = st.columns([1.4, 2.6])
+            with pm_col1:
+                if st.session_state["pin_mode"]:
+                    if st.button("✖️ ピン追加モードを終了", type="primary", use_container_width=True):
+                        st.session_state["pin_mode"] = False
+                        st.session_state.pop("pending_pin", None)
+                        st.rerun()
+                else:
+                    if st.button("📌 ピンを立てるモードにする", use_container_width=True):
+                        st.session_state["pin_mode"] = True
+                        st.session_state.pop("pending_pin", None)
+                        st.rerun()
+            with pm_col2:
+                if st.session_state["pin_mode"]:
+                    st.info("📌 **ピン追加モードON**：地図の好きな場所をクリックするとピンが刺せます。")
+                else:
+                    st.caption("通常モードです（地図の移動・避難所の確認ができます）。メモを残したい場所がある時は左のボタンを押してください。")
+
             wm = folium.Map(location=[search_lat, search_lon], zoom_start=15)
 
             # 基準地点（自宅 または GPS現在地）マーカー
@@ -1701,23 +1722,35 @@ with tab_walk:
                     icon=folium.Icon(color="purple", icon="info-sign"),
                 ).add_to(wm)
 
-            # last_clicked を受け取る
+            # 仮ピン（クリック直後・保存前の赤いピン）を表示して位置を確認しやすくする
+            if st.session_state["pin_mode"] and "pending_pin" in st.session_state:
+                tmp_lat, tmp_lon = st.session_state["pending_pin"]
+                folium.Marker(
+                    [tmp_lat, tmp_lon],
+                    tooltip="ここにメモピンを保存します",
+                    icon=folium.Icon(color="red", icon="pushpin"),
+                ).add_to(wm)
+
+            # ピンモードONのときだけ last_clicked を受け取る（通常モード時は誤爆防止＆動作が軽くなる）
             map_data = st_folium(
                 wm,
                 width="100%",
                 height=360,
-                returned_objects=["last_clicked"],
+                returned_objects=["last_clicked"] if st.session_state["pin_mode"] else [],
                 key="walk_mini_map",
             )
             st.caption("凡例: 🔵 自宅/現在地 ｜ 🟢 屋内同伴可 ｜ 🟠 ペット可 ｜ ⚪ 未確認 ｜ 🟣 自分のメモピン")
 
-            # 地図がクリックされたら座標を保持
-            if map_data and map_data.get("last_clicked"):
+            # ピンモードON中にクリックされたら仮ピン座標を保存して再描画
+            if st.session_state["pin_mode"] and map_data and map_data.get("last_clicked"):
                 clicked = map_data["last_clicked"]
-                st.session_state["pending_pin"] = (float(clicked["lat"]), float(clicked["lng"]))
+                new_pos = (float(clicked["lat"]), float(clicked["lng"]))
+                if st.session_state.get("pending_pin") != new_pos:
+                    st.session_state["pending_pin"] = new_pos
+                    st.rerun()
 
-            # クリックした場所にメモピンを追加するフォーム
-            if "pending_pin" in st.session_state:
+            # 仮ピンが置かれているときにメモ入力フォームを表示
+            if st.session_state["pin_mode"] and "pending_pin" in st.session_state:
                 p_lat, p_lon = st.session_state["pending_pin"]
                 with st.container(border=True):
                     st.markdown(f"**📌 選択した位置にメモピンを立てる**（緯度 `{p_lat:.5f}`, 経度 `{p_lon:.5f}`）")
@@ -1746,6 +1779,7 @@ with tab_walk:
                                 })
                                 save_app_data(app_data)
                                 st.session_state.pop("pending_pin", None)
+                                st.session_state["pin_mode"] = False  # 保存したら通常モードに戻す
                                 st.success("マップにメモピンを追加しました！")
                                 st.rerun()
                         if cancel_pin:
@@ -1764,7 +1798,7 @@ with tab_walk:
                             route_pins.pop(p_idx)
                             save_app_data(app_data)
                             st.rerun()
-
+        
         # ③ 避難所カード一覧（訪問回数・徒歩ルートリンク・避難所別メモ）
         for dist_m, idx, row in top_shelters:
             s_name = row["name"]
