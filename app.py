@@ -473,8 +473,9 @@ def get_default_app_data():
             "selected_title": "",         
             "unlocked_titles": [],
             "visited_shelters": [],
-            "shelter_visit_counts": {},  # 追加：{"避難所名": 訪問回数}
-            "shelter_notes": {},         # 追加：{"避難所名": "暗い道・段差などのメモ"}
+            "shelter_visit_counts": {},  
+            "shelter_notes": {},
+            "route_pins": [],         
             "daily_quiz": {},
         },
         "stock_data": {
@@ -1561,13 +1562,14 @@ with tab_walk:
     st.divider()
 
    # ---------------------------------------------------------
-    # 避難所お散歩ミッション（ペット可フィルタ・訪問回数・マップ・メモ対応）
+    # 避難所お散歩ミッション（自宅デフォルト・マップピンメモ・ペット可フィルタ対応）
     # ---------------------------------------------------------
     st.markdown("### 🐾 避難所お散歩ミッション（チェックインで +50pt）")
 
     # 既存データ互換のためキーが存在しなければ初期化
     visit_counts = user_stats.setdefault("shelter_visit_counts", {})
     shelter_notes = user_stats.setdefault("shelter_notes", {})
+    route_pins = user_stats.setdefault("route_pins", [])
 
     is_today_checked_in = user_stats.get("last_checkin_date") == today_str
     if is_today_checked_in:
@@ -1578,14 +1580,22 @@ with tab_walk:
     # 完全自動GPS取得UI
     render_gps_locator()
 
+    # デフォルトは「事前登録している自宅（loc1）」。GPS取得済みの場合はGPS現在地を優先
+    home_loc = saved_locations.get("loc1", {})
+    home_lat = float(home_loc.get("lat", 34.6901))
+    home_lon = float(home_loc.get("lon", 135.1955))
+    home_name = home_loc.get("name", "自宅")
+
     has_gps = "gps_lat" in st.session_state and "gps_lon" in st.session_state
     if has_gps:
         search_lat = st.session_state["gps_lat"]
         search_lon = st.session_state["gps_lon"]
+        origin_label = "📍 GPS現在地"
     else:
-        st.warning("⚠️ まだ現在地(GPS)が取得されていません。上のボタンを押して位置情報を許可してください（未取得の間はマップ基準地点周辺を表示しています）。")
-        search_lat = st.session_state.lat
-        search_lon = st.session_state.lon
+        search_lat = home_lat
+        search_lon = home_lon
+        origin_label = f"🏠 {home_name}（{home_loc.get('address', '')}）"
+        st.caption(f"※GPS未取得のため、登録済みの **{origin_label}** を中心に表示しています。")
 
     # ① ペット可フィルタ ＆ 検索範囲
     wf_col1, wf_col2 = st.columns([2, 1])
@@ -1612,9 +1622,9 @@ with tab_walk:
     )
 
     if walk_df.empty:
-        st.info("条件に一致する避難所が見つかりませんでした。フィルタを「ペット不可を除外」などに変更するか、表示範囲を広げてください。")
+        st.info("条件に一致する避難所が見つかりませんでした。フィルタを変更するか、表示範囲を広げてください。")
     else:
-        # 現在地からの正確な直線距離(m)を再計算して近い順にソート
+        # 基準地点からの正確な直線距離(m)を再計算して近い順にソート
         shelter_rows = []
         for idx, row in walk_df.iterrows():
             dist_m = calculate_distance_m(search_lat, search_lon, float(row["lat"]), float(row["lon"]))
@@ -1622,15 +1632,19 @@ with tab_walk:
         shelter_rows.sort(key=lambda x: x[0])
         top_shelters = shelter_rows[:15]
 
-        # ② お散歩用ミニマップ表示
-        with st.expander("🗺️ 周辺の避難所お散歩マップを見る", expanded=True):
+        # ② お散歩用ミニマップ（クリックでピンを立ててメモを保存できる）
+        with st.expander("🗺️ 周辺の避難所お散歩マップ（地図クリックでメモピン追加）", expanded=True):
+            st.caption("地図の好きな場所をクリックすると、下に「メモピンを追加」するフォームが開きます（暗い道・段差・水場などの記録に便利です）。")
             wm = folium.Map(location=[search_lat, search_lon], zoom_start=15)
+
+            # 基準地点（自宅 または GPS現在地）マーカー
             folium.Marker(
                 [search_lat, search_lon],
-                popup="<b>📍 現在地 / 基準地点</b>",
-                tooltip="現在地",
-                icon=folium.Icon(color="blue", icon="user"),
+                popup=f"<b>{origin_label}</b>",
+                tooltip=origin_label,
+                icon=folium.Icon(color="blue", icon="home" if not has_gps else "user"),
             ).add_to(wm)
+
             # 200mチェックイン圏内の円
             folium.Circle(
                 location=[search_lat, search_lon],
@@ -1642,6 +1656,7 @@ with tab_walk:
                 tooltip="チェックイン可能範囲（200m）",
             ).add_to(wm)
 
+            # 避難所マーカー
             for dist_m, _, row in top_shelters:
                 s_name = row["name"]
                 v_cnt = visit_counts.get(s_name, 0)
@@ -1670,9 +1685,87 @@ with tab_walk:
                     icon=folium.Icon(color=pin_color, icon="paw", prefix="fa"),
                 ).add_to(wm)
 
-            st_folium(wm, width="100%", height=340, returned_objects=[], key="walk_mini_map")
+            # 保存済みのメモ用ピン（紫色のフラグ）を地図に描画
+            for p in route_pins:
+                p_popup = f"""
+                <div style="font-family:sans-serif; min-width:160px;">
+                    <b>📌 {p.get('category', 'メモ')}</b><br>
+                    {p.get('memo', '')}<br>
+                    <small style="color:gray;">{p.get('created_at', '')}</small>
+                </div>
+                """
+                folium.Marker(
+                    [float(p["lat"]), float(p["lon"])],
+                    popup=folium.Popup(p_popup, max_width=240),
+                    tooltip=f"📌 {p.get('category', 'メモ')}: {p.get('memo', '')[:15]}",
+                    icon=folium.Icon(color="purple", icon="info-sign"),
+                ).add_to(wm)
 
-        # ③ 避難所カード一覧（訪問回数・徒歩ルートリンク・メモ）
+            # last_clicked を受け取る
+            map_data = st_folium(
+                wm,
+                width="100%",
+                height=360,
+                returned_objects=["last_clicked"],
+                key="walk_mini_map",
+            )
+            st.caption("凡例: 🔵 自宅/現在地 ｜ 🟢 屋内同伴可 ｜ 🟠 ペット可 ｜ ⚪ 未確認 ｜ 🟣 自分のメモピン")
+
+            # 地図がクリックされたら座標を保持
+            if map_data and map_data.get("last_clicked"):
+                clicked = map_data["last_clicked"]
+                st.session_state["pending_pin"] = (float(clicked["lat"]), float(clicked["lng"]))
+
+            # クリックした場所にメモピンを追加するフォーム
+            if "pending_pin" in st.session_state:
+                p_lat, p_lon = st.session_state["pending_pin"]
+                with st.container(border=True):
+                    st.markdown(f"**📌 選択した位置にメモピンを立てる**（緯度 `{p_lat:.5f}`, 経度 `{p_lon:.5f}`）")
+                    with st.form("add_route_pin_form"):
+                        pin_cat = st.selectbox(
+                            "種類",
+                            ["⚠️ 暗い道・夜注意", "🚧 段差・狭い道", "💧 水場・トイレ可", "🐾 休憩しやすい", "📝 その他メモ"],
+                        )
+                        pin_memo = st.text_input("メモ内容", placeholder="例：街灯が少なく夜は暗いので懐中電灯必須")
+                        p_btn1, p_btn2 = st.columns(2)
+                        with p_btn1:
+                            save_pin = st.form_submit_button("📌 この場所にピンを保存", type="primary", use_container_width=True)
+                        with p_btn2:
+                            cancel_pin = st.form_submit_button("キャンセル", use_container_width=True)
+
+                        if save_pin:
+                            if not pin_memo.strip():
+                                st.warning("メモ内容を入力してください。")
+                            else:
+                                route_pins.append({
+                                    "lat": p_lat,
+                                    "lon": p_lon,
+                                    "category": pin_cat,
+                                    "memo": pin_memo.strip(),
+                                    "created_at": datetime.date.today().isoformat(),
+                                })
+                                save_app_data(app_data)
+                                st.session_state.pop("pending_pin", None)
+                                st.success("マップにメモピンを追加しました！")
+                                st.rerun()
+                        if cancel_pin:
+                            st.session_state.pop("pending_pin", None)
+                            st.rerun()
+
+            # 登録済みメモピンの一覧・削除
+            if route_pins:
+                st.markdown("**📌 登録済みのルートメモピン一覧**")
+                for p_idx, p in enumerate(route_pins):
+                    pc1, pc2 = st.columns([4, 1])
+                    with pc1:
+                        st.caption(f"**{p.get('category', 'メモ')}**：{p.get('memo', '')} （{p.get('created_at', '')}）")
+                    with pc2:
+                        if st.button("削除", key=f"del_pin_{p_idx}", use_container_width=True):
+                            route_pins.pop(p_idx)
+                            save_app_data(app_data)
+                            st.rerun()
+
+        # ③ 避難所カード一覧（訪問回数・徒歩ルートリンク・避難所別メモ）
         for dist_m, idx, row in top_shelters:
             s_name = row["name"]
             s_lat = float(row["lat"])
@@ -1689,7 +1782,6 @@ with tab_walk:
             else:
                 pet_badge = "⚪ 未確認"
 
-            # 訪問回数の取得（過去に visited_shelters に入っているが回数未記録なら1回として扱う）
             v_cnt = visit_counts.get(s_name, 1 if s_name in user_stats.get("visited_shelters", []) else 0)
             if v_cnt >= 5:
                 level_tag = f"👑 習得済（訓練 {v_cnt}回）"
@@ -1700,7 +1792,7 @@ with tab_walk:
             else:
                 level_tag = "🌱 未訪問（0回）"
 
-            dist_label = f"現在地から約 {int(dist_m)}m" if has_gps else f"基準地点から約 {int(dist_m)}m（GPS未取得）"
+            dist_label = f"現在地から約 {int(dist_m)}m" if has_gps else f"{home_name}から約 {int(dist_m)}m"
             in_range = has_gps and (dist_m <= 200.0)
             walk_url = f"https://www.google.com/maps/dir/?api=1&destination={s_lat},{s_lon}&travelmode=walking"
 
@@ -1709,10 +1801,9 @@ with tab_walk:
                 with c_info:
                     st.markdown(f"**{level_tag} | {s_name}** `{pet_badge}`")
                     st.caption(f"📍 {dist_label} ｜ 住所: {row.get('address', '')}")
-                    # 保存済みのルートメモがあれば表示
                     saved_note = shelter_notes.get(s_name, "")
                     if saved_note:
-                        st.caption(f"📝 **ルートメモ:** {saved_note}")
+                        st.caption(f"📝 **避難所メモ:** {saved_note}")
                 with c_act:
                     st.link_button("🚶 徒歩ルート", walk_url, use_container_width=True)
                     btn_label = "📍 チェックイン (+50pt)" if in_range else "🚫 圏外 (200m以内)"
@@ -1727,7 +1818,6 @@ with tab_walk:
                         user_stats["last_checkin_date"] = today_str
                         if s_name not in user_stats["visited_shelters"]:
                             user_stats["visited_shelters"].append(s_name)
-                        # 訪問回数を+1して保存
                         visit_counts[s_name] = v_cnt + 1
                         evaluate_titles(user_stats)
                         save_app_data(app_data)
@@ -1738,17 +1828,16 @@ with tab_walk:
                         time.sleep(1.0)
                         st.rerun()
 
-                # 暗い道・段差などの訓練ルートメモ入力欄
-                with st.expander("📝 散歩・避難ルートメモを編集（暗い道・段差など）", expanded=False):
+                with st.expander("📝 避難所メモを編集", expanded=False):
                     with st.form(key=f"note_form_{idx}"):
                         new_note = st.text_area(
                             "気が付いたこと",
                             value=saved_note,
-                            placeholder="例：夜は街灯が少ないので懐中電灯必須。途中に狭い歩道あり。",
+                            placeholder="例：ペット用の受付は裏口側。夜は街灯が少ない。",
                             height=80,
                         )
                         if st.form_submit_button("💾 メモを保存"):
                             shelter_notes[s_name] = new_note.strip()
                             save_app_data(app_data)
-                            st.success("ルートメモを保存しました！")
+                            st.success("避難所メモを保存しました！")
                             st.rerun()
