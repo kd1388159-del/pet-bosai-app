@@ -1597,7 +1597,7 @@ with tab_walk:
         origin_label = f"🏠 {home_name}（{home_loc.get('address', '')}）"
         st.caption(f"※GPS未取得のため、登録済みの **{origin_label}** を中心に表示しています。")
 
-    # ① ペット可フィルタ ＆ 検索範囲
+    # ① ペット可フィルタ ＆ 検索範囲（デフォルトを1.0km＝1000mに変更）
     wf_col1, wf_col2 = st.columns([2, 1])
     with wf_col1:
         walk_filter = st.selectbox(
@@ -1612,7 +1612,14 @@ with tab_walk:
             key="walk_filter_mode",
         )
     with wf_col2:
-        walk_radius = st.slider("表示範囲 (km)", min_value=1.0, max_value=5.0, value=3.0, step=0.5, key="walk_radius_km")
+        walk_radius = st.slider(
+            "表示範囲 (km)",
+            min_value=0.5,
+            max_value=5.0,
+            value=1.0,  # ← デフォルトを1000m(1.0km)に
+            step=0.5,
+            key="walk_radius_km",
+        )
 
     walk_df = search_nearby_shelters_db(
         search_lat,
@@ -1624,7 +1631,6 @@ with tab_walk:
     if walk_df.empty:
         st.info("条件に一致する避難所が見つかりませんでした。フィルタを変更するか、表示範囲を広げてください。")
     else:
-        # 基準地点からの正確な直線距離(m)を再計算して近い順にソート
         shelter_rows = []
         for idx, row in walk_df.iterrows():
             dist_m = calculate_distance_m(search_lat, search_lon, float(row["lat"]), float(row["lon"]))
@@ -1632,9 +1638,8 @@ with tab_walk:
         shelter_rows.sort(key=lambda x: x[0])
         top_shelters = shelter_rows[:15]
 
-        # ② お散歩用ミニマップ（ピン追加モードのON/OFF切り替え対応）
+        # ② お散歩用ミニマップ
         with st.expander("🗺️ 周辺の避難所お散歩マップ", expanded=True):
-            # ピン追加モードの状態を管理
             if "pin_mode" not in st.session_state:
                 st.session_state["pin_mode"] = False
 
@@ -1654,9 +1659,14 @@ with tab_walk:
                 if st.session_state["pin_mode"]:
                     st.info("📌 **ピン追加モードON**：地図の好きな場所をクリックするとピンが刺せます。")
                 else:
-                    st.caption("通常モードです（地図の移動・避難所の確認ができます）。メモを残したい場所がある時は左のボタンを押してください。")
+                    st.caption("通常モードです（地図の移動・避難所の確認ができます）。")
 
-            wm = folium.Map(location=[search_lat, search_lon], zoom_start=15)
+            # ★背景をシンプルな白・グレー基調(CartoDB positron)に変更してピンを見やすく！
+            wm = folium.Map(
+                location=[search_lat, search_lon],
+                zoom_start=15,  # 1000m圏内がちょうど収まるズーム
+                tiles="CartoDB positron",
+            )
 
             # 基準地点（自宅 または GPS現在地）マーカー
             folium.Marker(
@@ -1666,14 +1676,15 @@ with tab_walk:
                 icon=folium.Icon(color="blue", icon="home" if not has_gps else "user"),
             ).add_to(wm)
 
-            # 200mチェックイン圏内の円
+            # 200mチェックイン圏内の円（主張しすぎない柔らかい緑に）
             folium.Circle(
                 location=[search_lat, search_lon],
                 radius=200,
-                color="#2E7D32",
+                color="#4CAF50",
                 weight=1.5,
+                dash_array="5, 5",
                 fill=True,
-                fill_opacity=0.08,
+                fill_opacity=0.06,
                 tooltip="チェックイン可能範囲（200m）",
             ).add_to(wm)
 
@@ -1706,11 +1717,21 @@ with tab_walk:
                     icon=folium.Icon(color=pin_color, icon="paw", prefix="fa"),
                 ).add_to(wm)
 
-            # 保存済みのメモ用ピン（紫色のフラグ）を地図に描画
+            # ★メモの種類ごとにピン色＆アイコンを分ける設定
+            PIN_STYLE_MAP = {
+                "⚠️ 暗い道・夜注意": ("darkblue", "moon"),
+                "🚧 段差・狭い道": ("darkred", "exclamation-triangle"),
+                "💧 水場・トイレ可": ("cadetblue", "tint"),
+                "🐾 休憩しやすい": ("lightgreen", "leaf"),
+                "📝 その他メモ": ("purple", "comment"),
+            }
+
             for p in route_pins:
+                cat = p.get("category", "📝 その他メモ")
+                p_color, p_icon = PIN_STYLE_MAP.get(cat, ("purple", "info-sign"))
                 p_popup = f"""
                 <div style="font-family:sans-serif; min-width:160px;">
-                    <b>📌 {p.get('category', 'メモ')}</b><br>
+                    <b>{cat}</b><br>
                     {p.get('memo', '')}<br>
                     <small style="color:gray;">{p.get('created_at', '')}</small>
                 </div>
@@ -1718,11 +1739,11 @@ with tab_walk:
                 folium.Marker(
                     [float(p["lat"]), float(p["lon"])],
                     popup=folium.Popup(p_popup, max_width=240),
-                    tooltip=f"📌 {p.get('category', 'メモ')}: {p.get('memo', '')[:15]}",
-                    icon=folium.Icon(color="purple", icon="info-sign"),
+                    tooltip=f"{cat}: {p.get('memo', '')[:15]}",
+                    icon=folium.Icon(color=p_color, icon=p_icon, prefix="fa"),
                 ).add_to(wm)
 
-            # 仮ピン（クリック直後・保存前の赤いピン）を表示して位置を確認しやすくする
+            # 仮ピン（クリック直後・保存前の赤いピン）
             if st.session_state["pin_mode"] and "pending_pin" in st.session_state:
                 tmp_lat, tmp_lon = st.session_state["pending_pin"]
                 folium.Marker(
@@ -1730,16 +1751,20 @@ with tab_walk:
                     tooltip="ここにメモピンを保存します",
                     icon=folium.Icon(color="red", icon="pushpin"),
                 ).add_to(wm)
+
+            # モードごとに key を分けてクリックイベントを確実に受け取る
             map_key = "walk_mini_map_pin" if st.session_state["pin_mode"] else "walk_mini_map_view"
-            
             map_data = st_folium(
                 wm,
                 width="100%",
-                height=360,
+                height=380,
                 returned_objects=["last_clicked"] if st.session_state["pin_mode"] else [],
                 key=map_key,
             )
-            st.caption("凡例: 🔵 自宅/現在地 ｜ 🟢 屋内同伴可 ｜ 🟠 ペット可 ｜ ⚪ 未確認 ｜ 🟣 自分のメモピン")
+
+            # 凡例を避難所・メモピンで2行に分けてスッキリ表示
+            st.caption("【避難所】🔵 自宅/現在地 ｜ 🟢 屋内同伴可 ｜ 🟠 ペット可 ｜ ⚪ 未確認")
+            st.caption("【メモピン】🌙 紺: 暗い道 ｜ ▲ 赤茶: 段差・狭い道 ｜ 💧 青緑: 水場・トイレ ｜ 🍃 薄緑: 休憩 ｜ 💬 紫: その他")
 
             # ピンモードON中にクリックされたら仮ピン座標を保存して再描画
             if st.session_state["pin_mode"] and map_data and map_data.get("last_clicked"):
