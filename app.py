@@ -1664,8 +1664,9 @@ with tab_walk:
             # ★背景をシンプルな白・グレー基調(CartoDB positron)に変更してピンを見やすく！
             wm = folium.Map(
                 location=[search_lat, search_lon],
-                zoom_start=15,  # 1000m圏内がちょうど収まるズーム
-                tiles="CartoDB positron",
+                zoom_start=15,
+                tiles="https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",
+                attr="国土地理院 淡色地図",
             )
 
             # 基準地点（自宅 または GPS現在地）マーカー
